@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `--uninstall` removes the watchdog (script, service and timer) and the DNS
+  wait. It leaves `/etc/gdm3/custom.conf` alone unless `--restore-wayland`
+  is also given, which comments `WaylandEnable=false` out again (keeping a
+  backup) and restarts the PC, as the install does. Both are safe to run
+  again.
+
+### Changed
+
+- The watchdog's first check runs 2 minutes after boot instead of 5, and in
+  the first 10 minutes after boot it restarts `remotepc-host.service` on the
+  first miss instead of the second. A PC whose RemotePC daemon comes up
+  without a connection is now back online about 2 minutes after booting
+  instead of about 10.
+- A second backup of `custom.conf` made on the same day gets the time added
+  to its name instead of being skipped.
+
 ## [1.0.0] - 2026-12-03
 
 ### Added
