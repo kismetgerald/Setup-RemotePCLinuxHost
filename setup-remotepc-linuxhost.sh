@@ -5,8 +5,9 @@
 #                               keep it that way.
 #
 # DATE CREATED:    2026-12-03
-# VERSION#:        1.0.0
-# LAST REVISION:   2026-12-03 - first release
+# VERSION#:        1.1.0
+# LAST REVISION:   2026-12-04 - faster recovery after boot; --uninstall and
+#                  --restore-wayland
 # AUTHOR:          Kismet Agbasi
 # AI COLLABORATOR: Claude (Anthropic)
 # Project:         https://github.com/kismetgerald/Setup-RemotePCLinuxHost
@@ -41,7 +42,7 @@
 
 set -euo pipefail
 
-readonly VERSION="1.0.0"
+readonly VERSION="1.1.0"
 readonly PROG=${0##*/}
 
 readonly GDM_CONF=/etc/gdm3/custom.conf
@@ -277,8 +278,9 @@ result=$(install_file 0755 "$WATCHDOG" <<'WATCHDOG'
 #                        connection to RemotePC's servers.
 #
 # DATE CREATED:    2026-12-03
-# VERSION#:        1.0.0
-# LAST REVISION:   2026-12-03 - first release
+# VERSION#:        1.1.0
+# LAST REVISION:   2026-12-04 - restart on the first miss in the first 10
+#                  minutes after boot
 # AUTHOR:          Kismet Agbasi
 # AI COLLABORATOR: Claude (Anthropic)
 # Project:         https://github.com/kismetgerald/Setup-RemotePCLinuxHost
