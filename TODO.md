@@ -20,10 +20,11 @@ user-visible changes in [CHANGELOG.md](CHANGELOG.md).
 
 ## Later
 
-- [ ] **5. Report the boot problem to RemotePC.** The daemon logs
+- [x] **5. Report the boot problem to RemotePC.** The daemon logs
   `Auto configuring again. OnlyBroker` after boot and never connects until it
   is restarted. A fix on their side would make the watchdog a fallback
-  rather than the cure.
+  rather than the cure. Reported to RemotePC support on 2026-12-04, with the
+  journal from a failed boot; the Wayland question went in the same report.
 - [ ] **6. Releases without Xorg.** GNOME 50 (Ubuntu 26.04 and what is built
   on it) has no Xorg session. Track RemotePC's unattended Wayland support,
   and make the installer stop with a clear message where no Xorg session is
