@@ -1,0 +1,5 @@
+# Line endings are fixed here, not left to each clone's core.autocrlf.
+* text=auto eol=lf
+
+# A CRLF shebang line ("#!/usr/bin/env bash\r") breaks the script on Linux.
+*.sh    text eol=lf

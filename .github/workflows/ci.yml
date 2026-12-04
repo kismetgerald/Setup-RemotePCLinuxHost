@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: ShellCheck
+        # The watchdog is embedded in the installer, so it is extracted first.
+        run: |
+          bash tests/extract-embedded.sh WATCHDOG > "$RUNNER_TEMP/remotepc-watchdog.sh"
+          shellcheck setup-remotepc-linuxhost.sh tests/*.sh "$RUNNER_TEMP/remotepc-watchdog.sh"
+
+      - name: ASCII only
+        run: |
+          if LC_ALL=C grep -nP '[^\x00-\x7F]' setup-remotepc-linuxhost.sh tests/*.sh; then
+            echo "Non-ASCII characters found"
+            exit 1
+          fi
+
+  watchdog:
+    name: Watchdog (${{ matrix.shell }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # dash is /bin/sh on Debian and Ubuntu, which is what systemd runs it with.
+        shell: [dash, bash]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test remotepc-watchdog.sh
+        run: bash tests/test-watchdog.sh
+        env:
+          SH_UNDER_TEST: ${{ matrix.shell }}
+
+  installer:
+    name: Installer (Ubuntu 24.04, systemd)
+    # Ubuntu 24.04 is the base of the tested desktop (Zorin OS 18).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test setup-remotepc-linuxhost.sh
+        run: sudo --preserve-env=CI bash tests/test-installer.sh
