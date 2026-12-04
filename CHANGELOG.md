@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-04
+
 ### Added
 
 - `--uninstall` removes the watchdog (script, service and timer) and the DNS
@@ -49,5 +51,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tests for the watchdog (stubbed, run anywhere) and the installer (CI on
   Ubuntu 24.04 with systemd), ShellCheck, and a GitHub Actions workflow.
 
-[Unreleased]: https://github.com/kismetgerald/Setup-RemotePCLinuxHost/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/kismetgerald/Setup-RemotePCLinuxHost/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/kismetgerald/Setup-RemotePCLinuxHost/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/kismetgerald/Setup-RemotePCLinuxHost/releases/tag/v1.0.0

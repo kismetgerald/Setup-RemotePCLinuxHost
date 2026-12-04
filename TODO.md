@@ -16,7 +16,7 @@ user-visible changes in [CHANGELOG.md](CHANGELOG.md).
 - [x] **3. Decide on the DNS wait.** Kept: on two boots DNS was ready at
   once and the daemon failed on one of them anyway, so the wait isn't the
   fix, but it costs nothing and covers a slow network.
-- [ ] **4. Release v1.1.0.**
+- [x] **4. Release v1.1.0.**
 
 ## Later
 
