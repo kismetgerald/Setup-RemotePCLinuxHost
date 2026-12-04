@@ -21,14 +21,19 @@
 #      attended sessions, so unattended connections drop at once.
 #   2. Adds a drop-in that makes remotepc-host.service wait for DNS at boot.
 #   3. Installs a watchdog (script, service, timer) that restarts
-#      remotepc-host.service when its daemon has had no connection to
-#      RemotePC's servers on two checks in a row, five minutes apart.
+#      remotepc-host.service when its daemon has no connection to RemotePC's
+#      servers: at the first miss in the first 10 minutes after boot,
+#      otherwise after two checks in a row, five minutes apart.
 #
 # If step 1 changed the file, the PC reboots 15 seconds after the checks,
 # unless --no-reboot is given. remotepc-host.service is never restarted here,
 # so a remote session in progress is not dropped.
 #
+# --uninstall removes steps 2 and 3 and leaves step 1 in place; with
+# --restore-wayland it also turns Wayland back on (and reboots, as above).
+#
 # Usage:   sudo bash setup-remotepc-linuxhost.sh [--no-reboot]
+#          sudo bash setup-remotepc-linuxhost.sh --uninstall [--restore-wayland] [--no-reboot]
 #          bash setup-remotepc-linuxhost.sh --help | --version
 #
 # Exit status: 0 done; 2 usage error or a requirement not met (not root, no
@@ -45,10 +50,12 @@ readonly DROPIN=/etc/systemd/system/remotepc-host.service.d/10-wait-for-dns.conf
 readonly WATCHDOG=/usr/local/sbin/remotepc-watchdog.sh
 readonly WD_SERVICE=/etc/systemd/system/remotepc-watchdog.service
 readonly WD_TIMER=/etc/systemd/system/remotepc-watchdog.timer
+readonly STRIKE=/run/remotepc-watchdog.strike
 
 usage() {
     cat <<EOF
 Usage: sudo bash $PROG [--no-reboot]
+       sudo bash $PROG --uninstall [--restore-wayland] [--no-reboot]
        bash $PROG --help | --version
 
 Make the RemotePC host on this GNOME (GDM3) desktop reachable for unattended
@@ -58,14 +65,19 @@ access:
      use Xorg; RemotePC only allows attended sessions on Wayland).
   2. Make $HOST_UNIT wait for DNS at boot.
   3. Install a watchdog that restarts $HOST_UNIT when it has
-     had no connection to RemotePC's servers on two checks, 5 minutes apart.
+     no connection to RemotePC's servers: at the first miss in the first 10
+     minutes after boot, otherwise after two checks 5 minutes apart.
 
 Safe to run again. If step 1 changed anything, the PC reboots after 15
 seconds.
 
-  --no-reboot   Don't reboot; print a reminder instead.
-  --help        Show this help and exit.
-  --version     Show the version and exit.
+  --no-reboot         Don't reboot; print a reminder instead.
+  --uninstall         Remove the watchdog and the DNS wait (steps 2 and 3).
+                      The desktop stays on Xorg.
+  --restore-wayland   With --uninstall: also turn Wayland back on. Unattended
+                      RemotePC connections will drop again.
+  --help              Show this help and exit.
+  --version           Show the version and exit.
 EOF
 }
 
@@ -90,27 +102,117 @@ install_file() {
     fi
 }
 
+# remove_file PATH: delete PATH. Prints "removed" or "not present".
+remove_file() {
+    if [ -e "$1" ]; then
+        rm -f "$1"
+        echo "removed"
+    else
+        echo "not present"
+    fi
+}
+
+# backup_gdm_conf: copy $GDM_CONF to $GDM_CONF.bak-YYYY-MM-DD (with -HHMMSS
+# added if that name is taken) and print the backup's path.
+backup_gdm_conf() {
+    local backup
+    backup="$GDM_CONF.bak-$(date +%Y-%m-%d)"
+    [ ! -e "$backup" ] || backup="$backup-$(date +%H%M%S)"
+    cp -a "$GDM_CONF" "$backup"
+    echo "$backup"
+}
+
+# finish REASON: if a reboot is needed, reboot after 15 seconds, or just say
+# so with --no-reboot. REASON completes "so the login screen ...".
+finish() {
+    [ "$need_reboot" = yes ] || return 0
+    echo
+    if [ "$reboot_allowed" = yes ]; then
+        echo "Rebooting in 15 seconds so the login screen $1 - press Ctrl+C to cancel"
+        sleep 15
+        systemctl reboot
+    else
+        echo "Reboot needed: the login screen $1 after a restart (sudo systemctl reboot)"
+    fi
+}
+
 # ---------------------------------------------------------------------------
 # Arguments and requirements
 # ---------------------------------------------------------------------------
 
 reboot_allowed=yes
+mode=install
+restore_wayland=no
 for arg in "$@"; do
     case $arg in
-        --no-reboot) reboot_allowed=no ;;
-        --help|-h)   usage; exit 0 ;;
-        --version)   echo "$PROG $VERSION"; exit 0 ;;
-        *)           echo "$PROG: unknown option: $arg" >&2; usage >&2; exit 2 ;;
+        --no-reboot)       reboot_allowed=no ;;
+        --uninstall)       mode=uninstall ;;
+        --restore-wayland) restore_wayland=yes ;;
+        --help|-h)         usage; exit 0 ;;
+        --version)         echo "$PROG $VERSION"; exit 0 ;;
+        *)                 echo "$PROG: unknown option: $arg" >&2; usage >&2; exit 2 ;;
     esac
 done
+if [ "$restore_wayland" = yes ] && [ "$mode" != uninstall ]; then
+    echo "$PROG: --restore-wayland only works together with --uninstall" >&2
+    usage >&2
+    exit 2
+fi
 
 [ "$(id -u)" -eq 0 ] || die "must be run as root: sudo bash $PROG"
 [ -d /run/systemd/system ] || die "systemd is not running"
-[ -f "$GDM_CONF" ] || die "$GDM_CONF not found - this needs the GDM3 display manager (GNOME)"
-systemctl cat "$HOST_UNIT" >/dev/null 2>&1 \
-    || die "$HOST_UNIT not found - install the RemotePC host first"
+if [ "$mode" = install ] || [ "$restore_wayland" = yes ]; then
+    [ -f "$GDM_CONF" ] || die "$GDM_CONF not found - this needs the GDM3 display manager (GNOME)"
+fi
+if [ "$mode" = install ]; then
+    systemctl cat "$HOST_UNIT" >/dev/null 2>&1 \
+        || die "$HOST_UNIT not found - install the RemotePC host first"
+fi
 
 need_reboot=no
+
+# ---------------------------------------------------------------------------
+# --uninstall
+# ---------------------------------------------------------------------------
+
+if [ "$mode" = uninstall ]; then
+    # CLAUDE: remotepc-host.service is not restarted here either; without the
+    # CLAUDE: drop-in it simply stops waiting for DNS from its next start.
+    if systemctl cat remotepc-watchdog.timer >/dev/null 2>&1; then
+        systemctl disable --now remotepc-watchdog.timer
+        echo "[1/3] remotepc-watchdog.timer stopped and disabled"
+    else
+        echo "[1/3] remotepc-watchdog.timer not present"
+    fi
+    systemctl stop remotepc-watchdog.service 2>/dev/null || true
+
+    for f in "$WD_TIMER" "$WD_SERVICE" "$WATCHDOG" "$DROPIN"; do
+        echo "[2/3] $f $(remove_file "$f")"
+    done
+    rmdir "${DROPIN%/*}" 2>/dev/null || true    # only if now empty
+    rm -f "$STRIKE"
+    systemctl daemon-reload
+    systemctl reset-failed remotepc-watchdog.service remotepc-watchdog.timer 2>/dev/null || true
+
+    if [ "$restore_wayland" = yes ]; then
+        if grep -qE '^[[:space:]]*WaylandEnable[[:space:]]*=[[:space:]]*false[[:space:]]*$' "$GDM_CONF"; then
+            backup=$(backup_gdm_conf)
+            # CLAUDE: Commenting the line out (the stock state) rather than
+            # CLAUDE: restoring an old backup keeps any other change made to
+            # CLAUDE: the file since.
+            sed -i -E 's/^[[:space:]]*WaylandEnable[[:space:]]*=[[:space:]]*false[[:space:]]*$/#WaylandEnable=false/' "$GDM_CONF"
+            echo "[3/3] $GDM_CONF: Wayland turned back on - backup at $backup (takes effect after a reboot)"
+            need_reboot=yes
+        else
+            echo "[3/3] $GDM_CONF has no WaylandEnable=false - no change"
+        fi
+    else
+        echo "[3/3] $GDM_CONF left as it is; add --restore-wayland to turn Wayland back on"
+    fi
+
+    finish "switches back to Wayland"
+    exit 0
+fi
 
 # ---------------------------------------------------------------------------
 # 1/4: Xorg instead of Wayland
@@ -124,8 +226,7 @@ if grep -qE '^[[:space:]]*WaylandEnable[[:space:]]*=[[:space:]]*false[[:space:]]
    && ! grep -qE '^[[:space:]]*WaylandEnable[[:space:]]*=[[:space:]]*true' "$GDM_CONF"; then
     echo "[1/4] $GDM_CONF already has WaylandEnable=false - no change"
 else
-    backup="$GDM_CONF.bak-$(date +%Y-%m-%d)"
-    [ -e "$backup" ] || cp -a "$GDM_CONF" "$backup"
+    backup=$(backup_gdm_conf)
     if grep -qE '^[[:space:]]*#?[[:space:]]*WaylandEnable[[:space:]]*=' "$GDM_CONF"; then
         # The stock file has "#WaylandEnable=false" under [daemon]. Every
         # WaylandEnable line, commented or not, becomes WaylandEnable=false.
@@ -194,9 +295,12 @@ result=$(install_file 0755 "$WATCHDOG" <<'WATCHDOG'
 #
 # Run as root: without it, ss can't see which process owns a connection.
 
-# CLAUDE: The service is restarted only after two checks in a row find no
-# CLAUDE: connection (5-10 minutes), so a slow reconnect or a short Wi-Fi drop
-# CLAUDE: doesn't trigger it. The REMOTEPC_WATCHDOG_* variables are for the
+# CLAUDE: Normally the service is restarted only after two checks in a row
+# CLAUDE: find no connection (5-10 minutes), so a slow reconnect or a short
+# CLAUDE: Wi-Fi drop doesn't trigger it. In the first 10 minutes after boot one
+# CLAUDE: miss is enough: that is when the daemon comes up without a
+# CLAUDE: connection and never retries, and waiting a second check only keeps
+# CLAUDE: the PC offline longer. The REMOTEPC_WATCHDOG_* variables are for the
 # CLAUDE: tests; systemd runs this with a clean environment, so they are never
 # CLAUDE: set there.
 
@@ -204,7 +308,9 @@ PATH=${REMOTEPC_WATCHDOG_PATH:-/usr/sbin:/usr/bin:/sbin:/bin}
 export PATH
 UNIT=remotepc-host.service
 STRIKE=${REMOTEPC_WATCHDOG_STRIKE:-/run/remotepc-watchdog.strike}
+UPTIME_FILE=${REMOTEPC_WATCHDOG_UPTIME_FILE:-/proc/uptime}
 PROBE=www.remotepc.com
+EARLY_BOOT=600    # seconds after boot during which one miss is enough
 
 # Print every ESTABLISHED TCP connection that a process started from
 # /opt/remotepc-host holds to a non-loopback address.
@@ -214,6 +320,17 @@ remotepc_links() {
         | grep -E "pid=($pids)," \
         | grep -vE '(^|[[:space:]])(127\.|\[::1\]|\[::ffff:127\.)'
     return 0
+}
+
+# Print whole seconds since boot, or nothing if that can't be read.
+uptime_seconds() {
+    [ -r "$UPTIME_FILE" ] || return 0
+    read -r up _ < "$UPTIME_FILE" || return 0
+    up=${up%%.*}
+    case $up in
+        ''|*[!0-9]*) ;;
+        *) echo "$up" ;;
+    esac
 }
 
 if [ "$(id -u)" != 0 ]; then
@@ -272,9 +389,13 @@ if [ -n "$(remotepc_links)" ]; then
     exit 0
 fi
 
+up=$(uptime_seconds)
 if [ -f "$STRIKE" ]; then
     echo "No connection to RemotePC servers on two checks in a row - restarting $UNIT"
     rm -f "$STRIKE"
+    systemctl restart "$UNIT"
+elif [ -n "$up" ] && [ "$up" -lt "$EARLY_BOOT" ]; then
+    echo "No connection to RemotePC servers ${up}s after boot - restarting $UNIT"
     systemctl restart "$UNIT"
 else
     echo "No connection to RemotePC servers - will restart $UNIT if still missing at the next check"
@@ -301,13 +422,14 @@ echo "[3/4] $WD_SERVICE $result"
 
 result=$(install_file 0644 "$WD_TIMER" <<'TIMER'
 # Installed by setup-remotepc-linuxhost.sh
-# CLAUDE: First check 5 minutes after boot, then every 5 minutes.
+# CLAUDE: First check 2 minutes after boot, when a daemon that came up without
+# CLAUDE: a connection should already have one; then every 5 minutes.
 [Unit]
 Description=Run the RemotePC host watchdog every 5 minutes
 Documentation=https://github.com/kismetgerald/Setup-RemotePCLinuxHost
 
 [Timer]
-OnBootSec=5min
+OnBootSec=2min
 OnUnitActiveSec=5min
 AccuracySec=30s
 
@@ -343,13 +465,4 @@ done || true
 echo "-- RemotePC's connections to its servers"
 "$WATCHDOG" --status || true
 
-if [ "$need_reboot" = yes ]; then
-    echo
-    if [ "$reboot_allowed" = yes ]; then
-        echo "Rebooting in 15 seconds so the login screen switches to Xorg - press Ctrl+C to cancel"
-        sleep 15
-        systemctl reboot
-    else
-        echo "Reboot needed: the switch to Xorg takes effect after a restart (sudo systemctl reboot)"
-    fi
-fi
+finish "switches to Xorg"

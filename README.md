@@ -11,7 +11,7 @@ each Linux PC you want to reach with RemotePC. It fixes two problems:
 | Symptom | Cause | What the script does |
 | --- | --- | --- |
 | A connection opens and drops at once | The desktop runs on Wayland. There, RemotePC only allows attended sessions (someone at the PC approves each one) and nothing before login. | Turns Wayland off in GDM, so the login screen and every desktop run on Xorg. |
-| The PC shows **offline** in RemotePC after a restart, until the RemotePC service is restarted by hand | After a boot, the RemotePC daemon's first attempt to reach its servers can fail, and it doesn't try again. | Installs a watchdog that restarts the RemotePC service when it has had no connection to RemotePC's servers for two checks in a row. |
+| The PC shows **offline** in RemotePC after a restart, until the RemotePC service is restarted by hand | After a boot, the RemotePC daemon's first attempt to reach its servers can fail, and it doesn't try again. | Installs a watchdog that restarts the RemotePC service when it has no connection to RemotePC's servers: at once in the first 10 minutes after boot, otherwise after two checks in a row. |
 
 It also makes the RemotePC service wait for DNS at boot. That alone didn't
 cure the second problem, so the watchdog is what keeps the PC reachable.
@@ -60,6 +60,8 @@ when nobody is using it, or add `--no-reboot` and restart later.
 | Option | Description |
 | --- | --- |
 | `--no-reboot` | Don't restart; print a reminder instead |
+| `--uninstall` | Remove the watchdog and the DNS wait (see [Removing it](#removing-it)) |
+| `--restore-wayland` | With `--uninstall`: also turn Wayland back on |
 | `--help` | Show help |
 | `--version` | Show the version |
 
@@ -94,7 +96,7 @@ Get-Content .\SHA256SUMS.txt | ForEach-Object {
 | `/etc/systemd/system/remotepc-host.service.d/10-wait-for-dns.conf` | Makes the RemotePC service wait up to 80 s for DNS at boot |
 | `/usr/local/sbin/remotepc-watchdog.sh` | The watchdog |
 | `/etc/systemd/system/remotepc-watchdog.service` | Runs one watchdog check |
-| `/etc/systemd/system/remotepc-watchdog.timer` | Runs the check 5 minutes after boot, then every 5 minutes |
+| `/etc/systemd/system/remotepc-watchdog.timer` | Runs the check 2 minutes after boot, then every 5 minutes |
 
 The script never restarts the RemotePC service itself, so a remote session in
 progress is not cut off.
@@ -121,13 +123,17 @@ desktop if someone is logged in, and the session should stay up.
 
 ## The watchdog
 
-Every 5 minutes it checks whether the RemotePC daemon has a connection to an
-address outside the PC.
+It checks 2 minutes after boot, then every 5 minutes, whether the RemotePC
+daemon has a connection to an address outside the PC.
 
 - **Connected:** nothing happens and nothing is logged.
-- **Not connected:** it notes a first miss. If the next check, 5 minutes
-  later, still finds no connection, it restarts `remotepc-host.service`. So
-  a PC that comes up offline is back within about 10 minutes of booting.
+- **Not connected, in the first 10 minutes after boot:** it restarts
+  `remotepc-host.service` straight away. That is when the daemon comes up
+  without a connection and never retries, so a PC that boots offline is
+  back about 2 minutes after booting.
+- **Not connected, later on:** it notes a first miss. If the next check, 5
+  minutes later, still finds no connection, it restarts the service. A slow
+  reconnect or a short Wi-Fi drop doesn't trigger a restart.
 - **No DNS:** it does nothing, because the network is down and a restart
   wouldn't help.
 - **RemotePC service stopped on purpose:** it leaves it stopped.
@@ -147,27 +153,30 @@ sudo systemctl start remotepc-watchdog.timer    # resume
 ## Removing it
 
 ```bash
-sudo systemctl disable --now remotepc-watchdog.timer
-sudo rm /etc/systemd/system/remotepc-watchdog.timer \
-        /etc/systemd/system/remotepc-watchdog.service \
-        /usr/local/sbin/remotepc-watchdog.sh \
-        /etc/systemd/system/remotepc-host.service.d/10-wait-for-dns.conf
-sudo systemctl daemon-reload
+sudo bash /tmp/setup-remotepc-linuxhost.sh --uninstall
 ```
 
-To go back to Wayland, put the backup back (use the date of your backup
-file), then restart. Unattended RemotePC access stops working again.
+This stops and removes the watchdog (script, service and timer) and the DNS
+wait. The RemotePC service itself isn't restarted, so a session in progress
+isn't cut off. The desktop stays on Xorg, because going back to Wayland
+breaks unattended access again.
+
+To turn Wayland back on as well, add `--restore-wayland`. It comments out
+`WaylandEnable=false` (the stock setting), keeps a backup of the file, and
+restarts the PC after 15 seconds unless you also add `--no-reboot`:
 
 ```bash
-sudo cp -a /etc/gdm3/custom.conf.bak-YYYY-MM-DD /etc/gdm3/custom.conf
-sudo systemctl reboot
+sudo bash /tmp/setup-remotepc-linuxhost.sh --uninstall --restore-wayland
 ```
+
+Both are safe to run again; anything already gone is reported as
+`not present`.
 
 ## Good to know
 
 - **Everyone on the PC gets Xorg.** The setting applies to the login screen
   and every user's desktop, not just remote sessions.
-- **After a restart, allow up to 10 minutes** before the PC shows online, if
+- **After a restart, allow about 2 minutes** before the PC shows online, if
   the RemotePC daemon came up without a connection.
 - **DNS filters.** If a filter or parental-control schedule blocks RemotePC's
   servers but still answers DNS queries, the watchdog sees DNS working and no

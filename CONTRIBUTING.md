@@ -62,9 +62,14 @@ Tags are not covered by the ruleset; they are created only as part of
   `remotepc-host.service`; a new drop-in takes effect at the next start. The
   watchdog never restarts it while the daemon holds any connection to an
   outside address.
-- **The watchdog does nothing it can't justify.** It acts only after two
-  misses in a row, does nothing while DNS is down, and leaves a service that
-  was stopped on purpose alone.
+- **The watchdog does nothing it can't justify.** It acts on one miss only
+  in the first 10 minutes after boot, otherwise only after two misses in a
+  row; does nothing while DNS is down; and leaves a service that was stopped
+  on purpose alone.
+- **Uninstalling leaves the display setting alone.** `--uninstall` removes
+  what steps 2 and 3 installed; it turns Wayland back on only with
+  `--restore-wayland`, by commenting the line out (the stock state) rather
+  than restoring an old backup, so later edits to the file survive.
 - **Compatibility.** The installer is bash. The watchdog is POSIX `sh`, since
   systemd runs it with `/bin/sh` (dash on Debian and Ubuntu): no bashisms.
 - **ASCII only** in the scripts. Line endings are LF (`.gitattributes`).
@@ -104,18 +109,22 @@ Network online event received. Host is configured. Auto configuring again. OnlyB
 ```
 
 and then nothing more about the broker: no error, no retry, no connection.
-Restarting the service connects it within seconds.
+Restarting the service connects it within seconds. When it happens, it
+happens right after a boot, which is why the watchdog's first check runs 2
+minutes after boot and restarts on the first miss in that window.
 
 The service already starts after `network-online.target`, but with a USB
 Wi-Fi adapter that target can be reached before the link is up. The
 `10-wait-for-dns.conf` drop-in makes the service wait (up to 80 s) until DNS
 resolves `www.remotepc.com`. On the test machines the daemon still came up
 without a connection after a boot where DNS was already working, so the
-drop-in alone is not the fix. The watchdog is.
+drop-in alone is not the fix. The watchdog is. The drop-in is kept anyway:
+it costs nothing when DNS is ready, and it stops a slow network from making
+the daemon's first attempt fail.
 
 ### The watchdog
 
-`remotepc-watchdog.timer` runs `remotepc-watchdog.service` 5 minutes after
+`remotepc-watchdog.timer` runs `remotepc-watchdog.service` 2 minutes after
 boot and then every 5 minutes. Each run of `remotepc-watchdog.sh`:
 
 1. If `remotepc-host.service` is failed, resets it and starts it.
@@ -125,9 +134,14 @@ boot and then every 5 minutes. Each run of `remotepc-watchdog.sh`:
    `/opt/remotepc-host` (`pgrep -f`) to a non-loopback address (`ss -Htnp`).
    Loopback includes `127.0.0.0/8`, `::1` and `::ffff:127.x.x.x`; the
    daemon's own helpers talk to it over loopback.
-5. Connected: clears any strike. Not connected: records a strike in
-   `/run/remotepc-watchdog.strike` (cleared at boot, since `/run` is a
-   tmpfs), or, if one is already recorded, restarts the service.
+5. Connected: clears any strike. Not connected: restarts the service if a
+   strike is already recorded in `/run/remotepc-watchdog.strike` (cleared at
+   boot, since `/run` is a tmpfs), or if the PC booted less than 600 seconds
+   ago (`/proc/uptime`); otherwise records a strike. If the uptime can't be
+   read, the two-miss rule applies.
+
+Within the first 10 minutes the checks run at about 2 and 7 minutes, so the
+service is restarted at most twice before the two-miss rule takes over.
 
 Steps 1-3 also clear the strike, so the two misses must be consecutive
 checks with the network up. `--status` runs only step 4, prints the
@@ -159,8 +173,11 @@ SH_UNDER_TEST=bash bash tests/test-watchdog.sh
 `tests/test-installer.sh` runs the installer for real against a stand-in
 `remotepc-host.service` (`sleep infinity`) and a stock Ubuntu `custom.conf`.
 It checks the requirement errors, the first run, the watchdog's two-strike
-restart (with the timer stopped, so only the test's checks run), a stopped
-service being left alone, and a second run that changes nothing. It refuses
+and early-boot restarts (with the timer stopped, so only the test's checks
+run), a stopped service being left alone, a second run that changes
+nothing, and `--uninstall` with and without `--restore-wayland`. A CI runner
+has only just booted, so a test-only drop-in on `remotepc-watchdog.service`
+points the watchdog at a fake uptime file. It refuses
 to run outside CI unless given `--i-understand-this-changes-the-system`, and
 refuses wherever `/opt/remotepc-host` or `/etc/gdm3/custom.conf` already
 exists. Use a throwaway VM:
@@ -172,8 +189,10 @@ sudo bash tests/test-installer.sh --i-understand-this-changes-the-system
 Things the tests rely on:
 
 - **The stubs come first in `PATH`.** The watchdog takes its `PATH` from
-  `REMOTEPC_WATCHDOG_PATH` and its strike file from
-  `REMOTEPC_WATCHDOG_STRIKE` when they are set. systemd never sets them.
+  `REMOTEPC_WATCHDOG_PATH`, its strike file from `REMOTEPC_WATCHDOG_STRIKE`
+  and its uptime from `REMOTEPC_WATCHDOG_UPTIME_FILE` when they are set.
+  An installed system never sets them; only the installer test's drop-in
+  does.
 - **A test must be able to fail.** When adding a check, break the code it
   covers once and confirm the test fails.
 

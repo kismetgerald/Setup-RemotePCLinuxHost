@@ -72,6 +72,7 @@ cat > "$TMP/ss-other-pid" <<'EOF'
 EOF
 
 STRIKE=$TMP/strike
+UPTIME_FILE=$TMP/uptime
 export STUB_LOG=$TMP/systemctl.log
 
 # run_wd [ARGS...]: run the watchdog with the current STUB_* settings.
@@ -80,17 +81,22 @@ run_wd() {
     : > "$STUB_LOG"
     OUT=$(env REMOTEPC_WATCHDOG_PATH="$TMP/bin:/usr/bin:/bin" \
               REMOTEPC_WATCHDOG_STRIKE="$STRIKE" \
+              REMOTEPC_WATCHDOG_UPTIME_FILE="$UPTIME_FILE" \
               STUB_STATE="$STATE" STUB_DNS="$DNS" STUB_PIDS="$PIDS" \
               STUB_SS="$SS" STUB_UID="$UID_" STUB_LOG="$STUB_LOG" \
               "$SH_UNDER_TEST" "$WD" "$@" 2>&1)
     RC=$?
 }
 
-# Defaults for each test: a healthy, connected host and no strike recorded.
+# Defaults for each test: a healthy, connected host, no strike recorded, and
+# an hour since boot (outside the early-boot window).
 reset() {
     STATE=active DNS=up PIDS=1938 SS=$TMP/ss-outside UID_=0
     rm -f "$STRIKE"
+    uptime_is 3600.42
 }
+
+uptime_is() { printf '%s 12345.67\n' "$1" > "$UPTIME_FILE"; }
 
 check() {   # check NAME COMMAND...: pass if COMMAND succeeds
     local name=$1
@@ -111,6 +117,7 @@ not_restarted() { ! grep -qE "^systemctl (restart|start) " "$STUB_LOG"; }
 out_has()      { printf '%s' "$OUT" | grep -qF -- "$1"; }
 rc_is()        { [ "$RC" -eq "$1" ]; }
 silent()       { [ -z "$OUT" ]; }
+no_error_text() { ! printf '%s' "$OUT" | grep -qiE "no such file|cannot open|can't open"; }
 
 echo "Watchdog under test: $SH_UNDER_TEST $WD"
 
@@ -148,6 +155,56 @@ run_wd
 check "connection back: clears the strike"        no_strike
 check "connection back: no restart"               not_restarted
 check "connection back: says so"                  out_has "is back"
+
+# --- Early boot: one miss is enough -----------------------------------------
+
+reset
+SS=$TMP/ss-loopback
+uptime_is 130.08
+run_wd
+check "early boot miss: restarts at once"          restarted
+check "early boot miss: records no strike"         no_strike
+check "early boot miss: says how long after boot"  out_has "130s after boot - restarting remotepc-host.service"
+
+reset
+uptime_is 130.08
+run_wd
+check "early boot, connected: no restart"          not_restarted
+check "early boot, connected: prints nothing"      silent
+
+reset
+SS=$TMP/ss-loopback
+uptime_is 599.99
+run_wd
+check "599s after boot: still early"               restarted
+
+reset
+SS=$TMP/ss-loopback
+uptime_is 600.00
+run_wd
+check "600s after boot: back to two misses"        has_strike
+check "600s after boot: no restart yet"            not_restarted
+
+reset
+SS=$TMP/ss-loopback
+uptime_is 130.08
+DNS=down
+run_wd
+check "early boot, DNS down: no restart"           not_restarted
+
+reset
+SS=$TMP/ss-loopback
+rm -f "$UPTIME_FILE"
+run_wd
+check "uptime unreadable: falls back to two misses" has_strike
+check "uptime unreadable: no restart yet"          not_restarted
+check "uptime unreadable: no error printed"        no_error_text
+
+reset
+SS=$TMP/ss-loopback
+printf 'garbage\n' > "$UPTIME_FILE"
+run_wd
+check "uptime not a number: falls back to two misses" has_strike
 
 # --- What doesn't count as a connection -------------------------------------
 
