@@ -21,6 +21,33 @@ placeholders such as `pc01.example.com`, `admin`, and documentation addresses
 | `CHANGELOG.md` | Changes per version ([Keep a Changelog](https://keepachangelog.com/)) |
 | `TODO.md` | Planned work |
 
+## Branches and pull requests
+
+Nothing is committed to `main` directly. Every change, including docs and
+version bumps, goes on its own branch and reaches `main` through a pull
+request that the repository owner reviews and merges.
+
+- Name the branch after the kind of change: `feat/...`, `fix/...`,
+  `docs/...`, `test/...`, `ci/...`, `chore/...`, or `release/vX.Y.Z`.
+- Push the branch and open a pull request against `main`
+  (`gh pr create --base main`). Describe what changed, why, and how it was
+  tested.
+- Only the owner merges. GitHub doesn't let anyone approve their own pull
+  request, so the ruleset requires no approving review: the owner's merge is
+  the approval. Never merge a pull request on the owner's behalf.
+
+A ruleset on `main` enforces this, with no bypass list:
+
+| Rule | Effect |
+| --- | --- |
+| Pull request required | No direct pushes to `main` |
+| Required status checks | Lint, Watchdog (dash), Watchdog (bash) and Installer must pass, on a branch that is up to date with `main` |
+| Conversations resolved | Every review comment is resolved before merging |
+| No force pushes, no deletion | `main`'s history can't be rewritten or removed |
+
+Tags are not covered by the ruleset; they are created only as part of
+[Publishing a version](#publishing-a-version).
+
 ## Design rules
 
 - **One self-contained file.** The installer embeds the watchdog script, its
@@ -113,7 +140,7 @@ period.
 
 ## Testing
 
-Every push to `main` runs, on GitHub Actions:
+Every pull request, and every push to `main`, runs on GitHub Actions:
 
 | Job | What it checks |
 | --- | --- |
@@ -153,16 +180,19 @@ Things the tests rely on:
 ## Publishing a version
 
 Every version gets an annotated `vMAJOR.MINOR.PATCH` tag and a GitHub
-release.
+release. The version bump goes through a pull request like any other change.
 
-1. Update the version in all three places in `setup-remotepc-linuxhost.sh`:
-   the header (`VERSION#` and `LAST REVISION`), `VERSION=`, and the embedded
-   watchdog's header. Update `DATE CREATED` only for new files.
+1. On a `release/vX.Y.Z` branch, update the version in all three places in
+   `setup-remotepc-linuxhost.sh`: the header (`VERSION#` and
+   `LAST REVISION`), `VERSION=`, and the embedded watchdog's header. Update
+   `DATE CREATED` only for new files.
 2. In `CHANGELOG.md`, turn `[Unreleased]` into a section for the new version
    and update the compare links at the bottom.
-3. Commit and push, then **wait for CI to pass** on that commit. Don't tag a
-   commit CI hasn't passed.
-4. Build the release file from the commit in a scratch folder (not the
+3. Push the branch and open a pull request. Once the owner has merged it,
+   update the local `main` (`git switch main`, `git pull --ff-only`) and
+   **wait for CI to pass on that merge commit** on `main`. Don't tag a commit
+   CI hasn't passed.
+4. Build the release file from that commit in a scratch folder (not the
    working tree) and check it reports the new version:
 
    ```bash

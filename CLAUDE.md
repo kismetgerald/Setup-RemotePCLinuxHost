@@ -7,6 +7,11 @@ CONTRIBUTING.md, imported here so there is one copy to maintain:
 
 ## Notes for Claude
 
+- Never commit to `main`. Work on a new branch (see "Branches and pull
+  requests" in CONTRIBUTING.md), push it, and open a pull request with
+  `gh pr create --base main`. The owner reviews and merges every pull
+  request; never merge one yourself, and never try to bypass the ruleset on
+  `main`.
 - Keep README.md for people using the script. Anything about internals,
   testing or releasing goes in CONTRIBUTING.md.
 - The repository is public: no real hostnames, IP addresses, user names or
